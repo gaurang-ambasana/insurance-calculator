@@ -27,6 +27,12 @@ export interface BillResult {
   billId: string;
   patientPaid: number;
   insurerPaid: number;
+  copayPaid: number;
+  copayAppliedToDeductible: number;
+  deductiblePaid: number;
+  coinsurancePaid: number;
+  coinsuranceEligibleAmount: number;
+  coinsuranceRateApplied: number | null;
   appliedToDeductible: number;
   deductibleBalanceAfter: number;
   oopmBalanceAfter: number;

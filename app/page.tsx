@@ -37,8 +37,8 @@ export default function Home() {
         <h1 className="mt-2 font-display text-4xl text-ink sm:text-5xl">Coverage Ledger</h1>
         <p className="mt-3 max-w-xl text-sm text-muted">
           Add each medical bill as it comes in. The ledger applies your copay, deductible,
-          coinsurance, and out-of-pocket max in order — the same way your insurer would — so
-          you can see exactly what you owe and what they cover, bill by bill.
+          coinsurance, and out-of-pocket max in a consistent order so you can estimate what you
+          owe and what the insurer covers, bill by bill.
         </p>
       </header>
 

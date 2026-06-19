@@ -19,9 +19,9 @@ Then open http://localhost:3000
 
 - **Plan Configuration** — Set deductible, coinsurance rate (%), OOPM, default copay, and toggle whether copay counts toward deductible
 - **Bill Ledger** — Add medical bills sequentially; each bill updates totals in real-time
-- **Accurate Math** — Applies insurance rules in the same order real insurers do
+- **Traceable Math** — Applies the configured simplified rules in a consistent order
 - **Visual Progress** — Gauge bars show deductible and OOPM progress
-- **Pure Calculator** — Business logic is a testable pure function, independent of the UI
+- **Isolated Calculator** — Business logic is testable independently of the UI
 - **Flexible Copay Logic** — Toggle whether copay amounts apply to your deductible
 
 ### Insurance Model
@@ -29,9 +29,10 @@ Then open http://localhost:3000
 You configure a plan once, then add bills in chronological order. Each bill is processed through this logic:
 
 1. **OOPM Already Met?** → Insurer pays bill in full
-2. **Copay Bill?** → Patient pays copay (capped at remaining OOPM); copay may count toward deductible (configurable)
-3. **Regular Bill?** → Amount first fills deductible, then remainder split by coinsurance rate
-4. **OOPM Cap?** → Whatever patient would owe is capped; insurer absorbs anything past the cap
+2. **Copay?** → Subscriber pays the fixed copay first; it may count toward the deductible (configurable)
+3. **Remaining Bill** → Subscriber pays the remaining deductible in full
+4. **Deductible Met?** → Only the amount left after the deductible is met is split by coinsurance
+5. **OOPM Cap?** → Whatever the subscriber would owe is capped; insurer absorbs anything past the cap
 
 ## 📊 Insurance Calculation Flow
 
@@ -41,7 +42,7 @@ flowchart TD
     B --> C{"OOPM already<br/>met?"}
     C -->|Yes| D["Insurer pays 100%"]
     C -->|No| E{"Copay bill?"}
-    E -->|Yes| F["Apply copay<br/>to bill"]
+    E -->|Yes| F["Apply fixed copay<br/>then process remainder"]
     E -->|No| G{"Deductible<br/>remaining?"}
     G -->|Yes| H["Apply deductible<br/>first"]
     G -->|No| I["Apply coinsurance<br/>% to bill"]
@@ -50,8 +51,8 @@ flowchart TD
     J -->|No| L["Copay doesn't count<br/>toward deductible"]
     H --> M["Cap patient<br/>amount by OOPM"]
     I --> M
-    K --> M
-    L --> M
+    K --> G
+    L --> G
     D --> N["Display results<br/>& update ledger"]
     M --> N
     N --> O{"More bills<br/>to add?"}
@@ -107,8 +108,8 @@ Configuration
 All insurance math lives in `lib/calculator.ts`:
 
 - **`processBill(plan, accumulated, bill)`** — Processes one bill against a plan with running accumulator state
-  - Handles copay vs. regular bills
-  - Applies deductible, then coinsurance
+  - Applies an optional fixed copay first
+  - Applies the remaining deductible, then coinsurance to the eligible remainder
   - Caps by OOPM remaining
   - Returns detailed breakdown + explanation note
   
@@ -122,7 +123,7 @@ All insurance math lives in `lib/calculator.ts`:
 |-----------|---------|
 | **PlanSetupForm** | Number inputs for deductible, coinsurance %, OOPM, default copay, and starting balances + toggle to control whether copay counts toward deductible |
 | **BillForm** | Text input for description, number input for billed amount, toggle for copay, and conditional copay amount field |
-| **BillLedger** | Table with one row per bill showing breakdown (patient paid, insurer paid, deductible/OOPM applied, note) + delete button |
+| **BillLedger** | Table showing copay, deductible, coinsurance base/rate, subscriber payment, insurer payment, and explanation per bill |
 | **GaugeBar** | Visual progress bar, shows spent vs. max, indicates when threshold is met |
 | **SummaryFooter** | Summary row with totals: total billed, total patient paid, total insurer paid, final balances |
 
@@ -146,6 +147,7 @@ All insurance math lives in `lib/calculator.ts`:
 The calculator prioritizes **accuracy** and **traceability**:
 
 - Each `BillResult` includes a `note` explaining what rules applied
-- Deductible + coinsurance + OOPM logic matches typical US health insurance
-- Copays are treated as a full resolution (not passed through coinsurance separately), but still count toward both deductible and OOPM
+- The model is a planning estimate; actual copay, deductible, and coinsurance interactions vary by plan
+- A copay is not the full resolution of a bill. The fixed copay is applied first, then the rest of the bill is subject to the remaining deductible and, once met, coinsurance.
+- Each result records copay, deductible, coinsurance base/rate, subscriber payment, and insurer payment.
 - All values rounded to cents to prevent floating-point errors

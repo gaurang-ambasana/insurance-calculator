@@ -47,6 +47,26 @@ export default function BillLedger({ bills, results, onRemove }: BillLedgerProps
               <div>
                 <p className="text-sm text-ink">{bill.description}</p>
                 <p className="mt-0.5 text-xs text-muted">{r.note}</p>
+                <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-muted">
+                  {r.copayPaid > 0 && (
+                    <span>
+                      Copay: {formatCurrency(r.copayPaid)}
+                      {r.copayAppliedToDeductible > 0 ? " (counts toward deductible)" : ""}
+                    </span>
+                  )}
+                  {r.deductiblePaid > 0 && (
+                    <span>Deductible: {formatCurrency(r.deductiblePaid)}</span>
+                  )}
+                  {r.coinsuranceRateApplied !== null && (
+                    <span>
+                      Coinsurance: {r.coinsuranceRateApplied}% of{" "}
+                      {formatCurrency(r.coinsuranceEligibleAmount)}{" "}
+                      {r.oopmReachedThisBill ? "(OOP max capped) = " : "= "}
+                      {formatCurrency(r.coinsurancePaid)}
+                    </span>
+                  )}
+                  <span>Insurer: {formatCurrency(r.insurerPaid)}</span>
+                </div>
               </div>
               <span className="text-right font-mono tabular text-sm text-ink">
                 {formatCurrency(bill.billedAmount)}

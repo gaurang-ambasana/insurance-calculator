@@ -11,13 +11,10 @@ function cents(value: number): number {
  *
  * Rules encoded here:
  * 1. If the OOPM has already been fully met, the insurer pays the bill in full.
- * 2. If the bill is copay-based, the copay is the patient's entire
- *    responsibility for that bill (it does not separately pass through
- *    coinsurance). The copay may count toward both the deductible and OOPM,
- *    depending on the plan's copayCountsTowardDeductible setting.
- * 3. If the bill is not copay-based, the billed amount first fills any
- *    remaining deductible, then the remainder is split by the coinsurance
- *    rate.
+ * 2. A fixed copay is taken from the bill first. It may also reduce the
+ *    remaining deductible, depending on the plan setting.
+ * 3. The rest of the bill fills the remaining deductible. Only the amount
+ *    left after the deductible is met is split by the coinsurance rate.
  * 4. Whatever the patient would owe is capped by the OOPM remaining; any
  *    amount above that cap is paid by the insurer instead.
  */
@@ -35,6 +32,12 @@ export function processBill(
       billId: bill.id,
       patientPaid: 0,
       insurerPaid: cents(billedAmount),
+      copayPaid: 0,
+      copayAppliedToDeductible: 0,
+      deductiblePaid: 0,
+      coinsurancePaid: 0,
+      coinsuranceEligibleAmount: 0,
+      coinsuranceRateApplied: null,
       appliedToDeductible: 0,
       deductibleBalanceAfter: accumulated.deductible,
       oopmBalanceAfter: accumulated.oopm,
@@ -44,52 +47,54 @@ export function processBill(
     };
   }
 
-  let rawPatientPortion = 0;
-  let rawAppliedToDeductible = 0;
-  let note: string;
+  const copay = bill.hasCopay
+    ? Math.min(Math.max(bill.copayAmount, 0), billedAmount)
+    : 0;
+  const billAfterCopay = billedAmount - copay;
   const deductibleMetBefore = accumulated.deductible >= plan.deductible;
+  const remainingDeductibleBefore = Math.max(plan.deductible - accumulated.deductible, 0);
+  const copayDeductibleCredit = plan.copayCountsTowardDeductible
+    ? Math.min(copay, remainingDeductibleBefore)
+    : 0;
+  const remainingDeductibleAfterCopay = remainingDeductibleBefore - copayDeductibleCredit;
+  const rawDeductiblePaid = Math.min(remainingDeductibleAfterCopay, billAfterCopay);
+  const coinsuranceEligibleAmount = cents(billAfterCopay - rawDeductiblePaid);
+  const rawCoinsurancePaid = cents(
+    coinsuranceEligibleAmount * (plan.coinsuranceRate / 100)
+  );
+  const rawPatientPortion = copay + rawDeductiblePaid + rawCoinsurancePaid;
 
-  if (bill.hasCopay) {
-    const copay = Math.min(Math.max(bill.copayAmount, 0), billedAmount);
-    rawPatientPortion = copay;
-    rawAppliedToDeductible = plan.copayCountsTowardDeductible ? copay : 0;
-    note = "Copay applies — bill resolved by copay alone.";
-  } else {
-    const remainingDeductible = Math.max(plan.deductible - accumulated.deductible, 0);
-    const toDeductible = Math.min(remainingDeductible, billedAmount);
-    const afterDeductible = billedAmount - toDeductible;
-    const coinsurance = afterDeductible * (plan.coinsuranceRate / 100);
-
-    rawAppliedToDeductible = toDeductible;
-    rawPatientPortion = toDeductible + coinsurance;
-
-    if (toDeductible > 0 && afterDeductible > 0) {
-      note = "Deductible applied, then coinsurance on the remainder.";
-    } else if (toDeductible > 0 && afterDeductible === 0) {
-      note = "Fully applied to deductible.";
-    } else if (!deductibleMetBefore && toDeductible === 0) {
-      // billedAmount was 0, edge case
-      note = "No charge.";
-    } else {
-      note = "Deductible already met — coinsurance applied.";
-    }
-  }
-
-  // Cap by remaining OOPM.
+  // Cap by remaining OOPM while retaining how the payment was allocated.
   const patientPaid = Math.min(rawPatientPortion, remainingOopmBefore);
-  const oopmReachedThisBill = patientPaid < rawPatientPortion;
-  // If the OOPM cap bites, the deductible credit can't exceed what was
-  // actually paid out of pocket.
-  const appliedToDeductible = Math.min(rawAppliedToDeductible, patientPaid);
-
-  if (oopmReachedThisBill) {
-    note = "Out-of-pocket max reached during this bill — remainder covered in full.";
-  }
+  let paymentRemaining = patientPaid;
+  const copayPaid = Math.min(copay, paymentRemaining);
+  paymentRemaining -= copayPaid;
+  const deductiblePaid = Math.min(rawDeductiblePaid, paymentRemaining);
+  paymentRemaining -= deductiblePaid;
+  const coinsurancePaid = Math.min(rawCoinsurancePaid, paymentRemaining);
+  const appliedToDeductible =
+    Math.min(copayDeductibleCredit, copayPaid) + deductiblePaid;
+  const copayAppliedToDeductible = Math.min(copayDeductibleCredit, copayPaid);
 
   const insurerPaid = cents(billedAmount - patientPaid);
-  const newDeductibleBalance = cents(accumulated.deductible + appliedToDeductible);
-  const newOopmBalance = cents(accumulated.oopm + patientPaid);
+  const newDeductibleBalance = cents(
+    Math.min(accumulated.deductible + appliedToDeductible, plan.deductible)
+  );
+  const newOopmBalance = cents(Math.min(accumulated.oopm + patientPaid, plan.oopMax));
+  const oopmReachedThisBill =
+    accumulated.oopm < plan.oopMax && newOopmBalance >= plan.oopMax;
   const deductibleMetThisBill = !deductibleMetBefore && newDeductibleBalance >= plan.deductible;
+
+  const parts: string[] = [];
+  if (copayPaid > 0) parts.push(`${formatCurrency(copayPaid)} copay`);
+  if (deductiblePaid > 0) parts.push(`${formatCurrency(deductiblePaid)} toward deductible`);
+  if (coinsuranceEligibleAmount > 0) {
+    parts.push(
+      `${plan.coinsuranceRate}% coinsurance on ${formatCurrency(coinsuranceEligibleAmount)}`
+    );
+  }
+  let note = parts.length > 0 ? parts.join(" + ") : "No subscriber payment.";
+  if (oopmReachedThisBill) note += " Out-of-pocket max reached on this bill.";
 
   // Mutate the running accumulator so subsequent bills in the same pass see it.
   accumulated.deductible = newDeductibleBalance;
@@ -99,6 +104,12 @@ export function processBill(
     billId: bill.id,
     patientPaid: cents(patientPaid),
     insurerPaid,
+    copayPaid: cents(copayPaid),
+    copayAppliedToDeductible: cents(copayAppliedToDeductible),
+    deductiblePaid: cents(deductiblePaid),
+    coinsurancePaid: cents(coinsurancePaid),
+    coinsuranceEligibleAmount,
+    coinsuranceRateApplied: coinsuranceEligibleAmount > 0 ? plan.coinsuranceRate : null,
     appliedToDeductible: cents(appliedToDeductible),
     deductibleBalanceAfter: newDeductibleBalance,
     oopmBalanceAfter: newOopmBalance,
